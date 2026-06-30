@@ -86,8 +86,9 @@ where
 {
     /// The address provided in the URI.
     ///
-    /// This field is mandatory because the address is mandatory in BIP21.
-    pub address: bitcoin::Address<NetVal>,
+    /// Under BIP21 this field was mandatory; BIP321 makes the URI body optional when payment
+    /// instructions are present in the query parameters.
+    pub address: Option<bitcoin::Address<NetVal>>,
 
     /// Number of satoshis requested as payment.
     pub amount: Option<bitcoin::Amount>,
@@ -109,7 +110,7 @@ impl<'a, NetVal: NetworkValidation, T: Default> Uri<'a, NetVal, T> {
     /// They can be overwritten in subsequent assignments before displaying the URI.
     pub fn new(address: bitcoin::Address<NetVal>) -> Self {
         Uri {
-            address,
+            address: Some(address),
             amount: None,
             label: None,
             message: None,
@@ -125,7 +126,21 @@ impl<'a, NetVal: NetworkValidation, T> Uri<'a, NetVal, T> {
     /// They can be overwritten in subsequent assignments before displaying the URI.
     pub fn with_extras(address: bitcoin::Address<NetVal>, extras: T) -> Self {
         Uri {
-            address,
+            address: Some(address),
+            amount: None,
+            label: None,
+            message: None,
+            extras,
+        }
+    }
+
+    /// Creates a URI without an address in the body (BIP321).
+    ///
+    /// This sets all fields except `extras` to default values.
+    /// They can be overwritten in subsequent assignments before displaying the URI.
+    pub fn without_address(extras: T) -> Self {
+        Uri {
+            address: None,
             amount: None,
             label: None,
             message: None,
@@ -343,7 +358,7 @@ impl<'a> SerializeParams for &'a NoExtras {
 
 #[cfg(test)]
 mod tests {
-    use crate::Uri;
+    use crate::{NoExtras, Uri};
     use alloc::string::ToString;
     use alloc::borrow::Cow;
     use core::convert::TryInto;
@@ -361,7 +376,7 @@ mod tests {
     fn just_address() {
         let input = "bitcoin:1andreas3batLhQa2FawWjeyjCqyBzypd";
         let uri = input.parse::<Uri<'_, _>>().unwrap().require_network(bitcoin::Network::Bitcoin).unwrap();
-        assert_eq!(uri.address.to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
+        assert_eq!(uri.address.as_ref().unwrap().to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
         assert!(uri.amount.is_none());
         assert!(uri.label.is_none());
         assert!(uri.message.is_none());
@@ -374,7 +389,7 @@ mod tests {
         let input = "bitcoin:1andreas3batLhQa2FawWjeyjCqyBzypd?label=Luke-Jr";
         let uri = input.parse::<Uri<'_, _>>().unwrap().require_network(bitcoin::Network::Bitcoin).unwrap();
         let label: Cow<'_, str> = uri.label.clone().unwrap().try_into().unwrap();
-        assert_eq!(uri.address.to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
+        assert_eq!(uri.address.as_ref().unwrap().to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
         assert_eq!(label, "Luke-Jr");
         assert!(uri.amount.is_none());
         assert!(uri.message.is_none());
@@ -388,7 +403,7 @@ mod tests {
         let input = "bitcoin:1andreas3batLhQa2FawWjeyjCqyBzypd?amount=20.3&label=Luke-Jr";
         let uri = input.parse::<Uri<'_, _>>().unwrap().require_network(bitcoin::Network::Bitcoin).unwrap();
         let label: Cow<'_, str> = uri.label.clone().unwrap().try_into().unwrap();
-        assert_eq!(uri.address.to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
+        assert_eq!(uri.address.as_ref().unwrap().to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
         assert_eq!(label, "Luke-Jr");
         assert_eq!(uri.amount, Some(bitcoin::Amount::from_sat(20_30_000_000)));
         assert!(uri.message.is_none());
@@ -403,7 +418,7 @@ mod tests {
         let uri = input.parse::<Uri<'_, _>>().unwrap().require_network(bitcoin::Network::Bitcoin).unwrap();
         let label: Cow<'_, str> = uri.label.clone().unwrap().try_into().unwrap();
         let message: Cow<'_, str> = uri.message.clone().unwrap().try_into().unwrap();
-        assert_eq!(uri.address.to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
+        assert_eq!(uri.address.as_ref().unwrap().to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
         assert_eq!(uri.amount, Some(bitcoin::Amount::from_sat(50_00_000_000)));
         assert_eq!(label, "Luke-Jr");
         assert_eq!(message, "Donation for project xyz");
@@ -422,9 +437,37 @@ mod tests {
     fn required_understood() {
         let input = "bitcoin:1andreas3batLhQa2FawWjeyjCqyBzypd?somethingyoudontunderstand=50&somethingelseyoudontget=999";
         let uri = input.parse::<Uri<'_, _>>().unwrap().require_network(bitcoin::Network::Bitcoin).unwrap();
-        assert_eq!(uri.address.to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
+        assert_eq!(uri.address.as_ref().unwrap().to_string(), "1andreas3batLhQa2FawWjeyjCqyBzypd");
         assert!(uri.amount.is_none());
         assert!(uri.label.is_none());
         assert!(uri.message.is_none());
+    }
+
+    #[test]
+    fn body_less_uri_with_silent_payment() {
+        let input = "bitcoin:?sp=sp1qsilentpayment";
+        let uri = input.parse::<Uri<'_, _>>().unwrap();
+        assert!(uri.address.is_none());
+
+        let uri = Uri::without_address(NoExtras);
+        assert_eq!(uri.to_string(), "bitcoin:");
+    }
+
+    #[test]
+    fn address_with_silent_payment() {
+        let address = "1andreas3batLhQa2FawWjeyjCqyBzypd";
+        let input = alloc::format!("bitcoin:{address}?sp=sp1qsilentpayment");
+        let uri = input.parse::<Uri<'_, _>>().unwrap().require_network(bitcoin::Network::Bitcoin).unwrap();
+        assert_eq!(uri.address.as_ref().unwrap().to_string(), address);
+
+        let uri = Uri::new(uri.address.unwrap());
+        assert_eq!(uri.to_string(), alloc::format!("bitcoin:{address}"));
+    }
+
+    #[test]
+    fn require_network_on_body_less_uri() {
+        let input = "bitcoin:?sp=sp1qsilentpayment";
+        let uri = input.parse::<Uri<'_, _>>().unwrap();
+        assert!(uri.require_network(bitcoin::Network::Bitcoin).is_err());
     }
 }

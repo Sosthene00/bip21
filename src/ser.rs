@@ -123,10 +123,13 @@ fn maybe_display_param(writer: &mut impl fmt::Write, key: impl fmt::Display, val
 #[rustfmt::skip]
 impl<'a, T> fmt::Display for Uri<'a, bitcoin::address::NetworkChecked, T> where for<'b> &'b T: SerializeParams {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        if f.alternate() {
-            write!(f, "bitcoin:{:#}", self.address)?;
-        } else {
-            write!(f, "bitcoin:{}", self.address)?;
+        write!(f, "bitcoin:")?;
+        if let Some(address) = &self.address {
+            if f.alternate() {
+                write!(f, "{:#}", address)?;
+            } else {
+                write!(f, "{}", address)?;
+            }
         }
         let mut no_params = true;
         let display_amount = self.amount.as_ref().map(|amount| amount.display_in(Denomination::Bitcoin));

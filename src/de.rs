@@ -36,7 +36,11 @@ impl<'a, T: DeserializeParams<'a>> Uri<'a, bitcoin::address::NetworkUnchecked, T
             None => (string, None),
         };
 
-        let address = address.parse().map_err(Error::uri)?;
+        let address = if address.is_empty() {
+            None
+        } else {
+            Some(address.parse().map_err(Error::uri)?)
+        };
         let mut deserializer = T::DeserializationState::default();
         let mut amount = None;
         let mut label = None;
@@ -235,6 +239,7 @@ enum UriErrorInner {
         error: PercentDecodeError,
     },
     MissingEquals(String),
+    EmptyAddress,
 }
 
 impl From<AddressError> for UriErrorInner {
@@ -262,6 +267,7 @@ impl fmt::Display for UriError {
             #[cfg(not(feature = "std"))]
             UriErrorInner::PercentDecode { parameter, error } => write!(f, "can not percent-decode parameter {}: {}", parameter, error),
             UriErrorInner::MissingEquals(parameter) => write!(f, "the parameter '{}' is missing a value", parameter),
+            UriErrorInner::EmptyAddress => write!(f, "the URI has no address"),
         }
     }
 }
@@ -278,6 +284,7 @@ impl std::error::Error for UriError {
             UriErrorInner::UnknownRequiredParameter(_) => None,
             UriErrorInner::PercentDecode { parameter: _, error } => Some(error),
             UriErrorInner::MissingEquals(_) => None,
+            UriErrorInner::EmptyAddress => None,
         }
     }
 }
@@ -325,7 +332,10 @@ impl<'a, T: DeserializeParams<'a>> Uri<'a, bitcoin::address::NetworkUnchecked, T
     ///
     /// For details about this mechanism, see section [*parsing addresses*](bitcoin::Address#parsing-addresses) on [`bitcoin::Address`].
     pub fn require_network(self, network: bitcoin::Network) -> Result<Uri<'a, bitcoin::address::NetworkChecked, T>, Error<T::Error>> {
-        let address = self.address.require_network(network).map_err(Error::uri)?;
+        let address = match self.address {
+            Some(address) => Some(address.require_network(network).map_err(Error::uri)?),
+            None => return Err(Error::Uri(UriError(UriErrorInner::EmptyAddress))),
+        };
         Ok(Uri {
             address,
             amount: self.amount,
@@ -338,7 +348,7 @@ impl<'a, T: DeserializeParams<'a>> Uri<'a, bitcoin::address::NetworkUnchecked, T
     /// Marks URI validated without checks.
     pub fn assume_checked(self) -> Uri<'a, bitcoin::address::NetworkChecked, T> {
         Uri {
-            address: self.address.assume_checked(),
+            address: self.address.map(|address| address.assume_checked()),
             amount: self.amount,
             label: self.label,
             message: self.message,
